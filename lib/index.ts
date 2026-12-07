@@ -10,6 +10,7 @@ import {
 	do_up,
 } from './commands';
 import {Store} from './store';
+import {decrypt_secrets} from './secrets';
 
 const log = debug('sapphirecode:dcm:main');
 
@@ -71,6 +72,10 @@ async function main() {
 
 	const store = (new Store());
 	await store.read_config();
+
+	if (!argv.includes('--no-secrets')) {
+		await decrypt_secrets();
+	}
 
 	switch (type) {
 		case 'up': {

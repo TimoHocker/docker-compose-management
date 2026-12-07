@@ -1,6 +1,6 @@
 # Docker-Compose Management
 
-Version: 1.2.21
+Version: 1.2.23
 
 Open docker-compose management cli
 
@@ -32,6 +32,42 @@ file are added to the backup filter. To prevent them from getting backed up, set
 the option `backup` to false. Additionally single folders can be excluded from
 the backup using the `backup_exclude` option. Instead of backing up the whole
 volume, you can use `backup_include` to include only specific folders.
+
+## Secrets (optional)
+
+If a `secrets.json` exists in the working directory, dcm decrypts sops
+encrypted env files on every invocation, before any compose command runs.
+That covers manual runs as well as the boot starter, and picks up changed or
+newly added secrets without extra steps.
+
+```json
+{
+  "enabled": true,
+  "age_key_file": "/var/lib/sops-nix/key",
+  "source_directory": "./secrets",
+  "target_directory": "./services"
+}
+```
+
+Options:
+
+- `enabled`: set to `false` to skip decryption entirely
+- `age_key_file`: age key used by sops (required)
+- `source_directory`: where the encrypted `<service>.env` files live (default `./secrets`)
+- `target_directory`: services root (default `./services`)
+- `target_file_name`: name of the decrypted file per service (default `secrets.env`)
+- `sops_binary`, `input_type`, `output_type`: override the sops invocation if needed
+
+Each `secrets/<service>.env` is decrypted to `services/<service>/secrets.env`
+(mode 0600). A decryption failure aborts the run instead of starting containers
+with missing values. Use `--no-secrets` to disable the feature for a single run.
+
+When `secrets.env` exists for a service, dcm passes `--env-file secrets.env` to
+every `docker compose` call for that service, so the decrypted values are used
+for `$VAR` interpolation **in addition to** an existing `.env` file - the `.env`
+file stays untouched and is neither read from nor written by dcm. Services that
+need the values as container environment can add `secrets.env` to their
+`env_file:` list in `docker-compose.yml`.
 
 ## Commands
 

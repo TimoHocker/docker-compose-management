@@ -241,6 +241,7 @@ export async function do_pull(store: Store): Promise<void> {
 			'docker',
 			[
 				'compose',
+				...buildable_service.env_arguments,
 				'build',
 			],
 			(message: string) => {
