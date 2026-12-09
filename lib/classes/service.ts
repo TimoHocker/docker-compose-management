@@ -23,12 +23,25 @@ export class Service {
 
 	/**
 	 * Extra docker compose arguments for this service.
-	 * Decrypted secrets are passed with --env-file so they can be used for
-	 * interpolation without touching an existing .env file.
+	 *
+	 * Compose stops auto-loading the service `.env` as soon as any --env-file is
+	 * given, so the `.env` is passed explicitly first and the decrypted secrets
+	 * second: interpolation sees both, with secrets taking precedence. Without
+	 * that, a `$VAR` taken from `.env` would silently resolve to an empty string.
 	 */
 	public get env_arguments(): string[] {
 		const secrets = `${this.directory}/secrets.env`;
-		return fs.existsSync(secrets) ? ['--env-file', 'secrets.env'] : [];
+		if (!fs.existsSync(secrets)) {
+			return [];
+		}
+
+		const args: string[] = [];
+		if (fs.existsSync(`${this.directory}/.env`)) {
+			args.push('--env-file', '.env');
+		}
+
+		args.push('--env-file', 'secrets.env');
+		return args;
 	}
 
 	public async up(get_logger: GetLogger): Promise<void> {

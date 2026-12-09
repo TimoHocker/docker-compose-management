@@ -62,12 +62,15 @@ Each `secrets/<service>.env` is decrypted to `services/<service>/secrets.env`
 (mode 0600). A decryption failure aborts the run instead of starting containers
 with missing values. Use `--no-secrets` to disable the feature for a single run.
 
-When `secrets.env` exists for a service, dcm passes `--env-file secrets.env` to
-every `docker compose` call for that service, so the decrypted values are used
-for `$VAR` interpolation **in addition to** an existing `.env` file - the `.env`
-file stays untouched and is neither read from nor written by dcm. Services that
-need the values as container environment can add `secrets.env` to their
-`env_file:` list in `docker-compose.yml`.
+When `secrets.env` exists for a service, dcm passes `--env-file .env --env-file
+secrets.env` (the `.env` part only when that file exists) to every `docker
+compose` call for that service. Compose disables its automatic `.env` loading as
+soon as a `--env-file` is given, so the `.env` has to be listed explicitly to
+keep `$VAR` interpolation working; secrets are listed last and therefore win
+when both files define the same key. The `.env` stays untouched and is neither
+read from nor written by dcm. Services that need the values as container
+environment can add `secrets.env` to their `env_file:` list in
+`docker-compose.yml`.
 
 ## Commands
 
