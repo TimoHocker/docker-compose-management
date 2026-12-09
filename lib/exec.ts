@@ -7,21 +7,85 @@ const log = debug('sapphirecode:dcm:exec');
 type Logger = (message: string) => void;
 type GetLogger = (label: string) => Logger;
 
+type CommandError = Error & {
+	code: number | null;
+	stdout: string;
+	stderr: string;
+};
+
+const error_output_limit = 4000;
+
+function tail(text: string): string {
+	const trimmed = text.trim();
+	if (trimmed.length <= error_output_limit) {
+		return trimmed;
+	}
+
+	return `…${trimmed.slice(-error_output_limit)}`;
+}
+
+function command_error(
+	command: string,
+	code: number | null,
+	stdout: string,
+	stderr: string,
+): CommandError {
+	const details = [`${command} exited with code ${code}`];
+	const standard_error = tail(stderr);
+	const standard_output = tail(stdout);
+	if (standard_error) {
+		details.push(`stderr:\n${standard_error}`);
+	}
+
+	if (standard_output) {
+		details.push(`stdout:\n${standard_output}`);
+	}
+
+	return Object.assign(new Error(details.join('\n\n')), {
+		code,
+		stdout,
+		stderr,
+	});
+}
+
 async function spawn_command(
 	command: string,
 	args: string[],
 	cwd: string,
 	logger?: Logger | null,
 ): Promise<string> {
-	log(`spawn_command: ${command} ${args.join(' ')}`);
+	const printable = `${command} ${args.join(' ')}`;
+	log(`spawn_command: ${printable}`);
 	log(`cwd: ${cwd}`);
 	return new Promise<string>((resolve, reject) => {
 		const proc = spawn(command, args, {cwd, stdio: 'pipe'});
 		let data = '';
+		let error_data = '';
+		let stdout_line = '';
+		let stderr_line = '';
+
+		const flush = () => {
+			if (!logger) {
+				return;
+			}
+
+			if (stdout_line) {
+				logger(stdout_line);
+				stdout_line = '';
+			}
+
+			if (stderr_line) {
+				logger(chalk.red(stderr_line));
+				stderr_line = '';
+			}
+		};
+
 		proc.on('close', code => {
-			log(`${command} ${args.join(' ')} exited with code ${code}`);
+			flush();
+			log(`${printable} exited with code ${code}`);
 			if (code !== 0) {
-				reject(new Error(`${command} ${args.join(' ')} exited with code ${code}`));
+				reject(command_error(printable, code, data, error_data));
+				return;
 			}
 
 			resolve(data);
@@ -29,11 +93,9 @@ async function spawn_command(
 		proc.on('error', error => {
 			reject(error);
 		});
-		let stdout_line = '';
-		let stderr_line = '';
 		proc.stdout.on('data', chunk => {
+			data += chunk;
 			if (!logger) {
-				data += chunk;
 				return;
 			}
 
@@ -44,16 +106,19 @@ async function spawn_command(
 				logger(lines.join('\n'));
 			}
 		});
-		if (logger) {
-			proc.stderr.on('data', chunk => {
-				stderr_line += chunk;
-				if (stderr_line.includes('\n')) {
-					const lines = stderr_line.split('\n');
-					stderr_line = lines.pop() || '';
-					logger(chalk.red(lines.join('\n')));
-				}
-			});
-		}
+		proc.stderr.on('data', chunk => {
+			error_data += chunk;
+			if (!logger) {
+				return;
+			}
+
+			stderr_line += chunk;
+			if (stderr_line.includes('\n')) {
+				const lines = stderr_line.split('\n');
+				stderr_line = lines.pop() || '';
+				logger(chalk.red(lines.join('\n')));
+			}
+		});
 	});
 }
 
