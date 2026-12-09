@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.3.0
+
+- feat: add support for handling secrets with `secrets.env` files
 
 - fix: include stdout/stderr of failing commands in the thrown error, instead of only
   the exit code; the child's stderr is also no longer dropped when a logger is attached

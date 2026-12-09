@@ -1,6 +1,6 @@
 {
   "name": "@sapphirecode/dcm",
-  "version": "1.2.23",
+  "version": "1.3.0",
   "main": "index.js",
   "description": "Managing docker compose configurations, volumes and networks",
   "repository": {
