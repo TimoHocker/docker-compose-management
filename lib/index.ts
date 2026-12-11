@@ -110,4 +110,11 @@ async function main() {
 	}
 }
 
-main();
+main().catch((error: unknown) => {
+	// Print the stack (which already carries the service name for a failed
+	// service action) without node's unhandled-rejection dump, which repeats
+	// the error together with its cause.
+	const printable = error instanceof Error ? error.stack ?? error.message : String(error);
+	console.error(printable);
+	process.exitCode = 1;
+});

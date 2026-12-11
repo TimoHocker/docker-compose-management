@@ -87,6 +87,17 @@ export async function pull_image(
 
 				if (content.error) {
 					log_error(`${image}: ${content.error}`);
+					// The daemon reports a rejected pull inside the stream, not as
+					// a stream error; fail the tasks here instead of letting 'end'
+					// mark the image as pulled.
+					isFailed = true;
+					for (const existing of task_list.tasks) {
+						existing.completed = true;
+						existing.progress = 1;
+						existing.state = 'failed';
+					}
+
+					resolve();
 					return;
 				}
 
@@ -132,6 +143,10 @@ export async function pull_image(
 					}
 
 					case 'Extracting': {
+						if (!content.progressDetail) {
+							break;
+						}
+
 						task.progress = 0.5 + (0.5 * content.progressDetail.current
 							/ content.progressDetail.total);
 						task.color = chalk.cyan;
@@ -140,6 +155,10 @@ export async function pull_image(
 					}
 
 					case 'Downloading': {
+						if (!content.progressDetail) {
+							break;
+						}
+
 						task.progress = (0.5 * content.progressDetail.current
 							/ content.progressDetail.total);
 						task.color = chalk.white;

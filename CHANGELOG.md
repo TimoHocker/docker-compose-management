@@ -7,6 +7,12 @@
 - fix: parse the docker pull progress stream line by line; a chunk can carry several JSON
   objects, which used to crash with "Unexpected non-whitespace character after JSON"
 - fix: surface `error` messages from the pull stream with the image name
+- fix: a rejected pull (error entry in the stream) marks the pull failed instead of
+  successful, and a failed build no longer flips to successful afterwards
+- fix: `dcm up`/`down` exits with code 1 after a failure instead of waiting forever
+  for a service whose dependency could not start/stop
+- fix: print the failing service's headline in the stack (node prints the stack, not
+  the message), without the unhandled-rejection cause dump
 
 ## 1.3.0
 

@@ -120,6 +120,7 @@ export async function do_up(
 	}
 
 	const started: string[] = [];
+	let aborted = false;
 	const queue = build_queue(store, include_passive);
 
 	log('Queue:', queue.map(s => s.name));
@@ -134,6 +135,11 @@ export async function do_up(
 		threads.push(new Promise<void>(async (res, reject) => {
 			try {
 				while (queue.length > 0) {
+					if (aborted) {
+						res();
+						return;
+					}
+
 					const service = queue.shift()!;
 					assert.notStrictEqual(service, undefined);
 					log(`Checking ${service.name}`);
@@ -145,14 +151,32 @@ export async function do_up(
 					task.state = 'paused';
 					task_list.tasks.push(task);
 					while (!check_startable(service.dependsOn, started)) {
+						if (aborted) {
+							task.completed = true;
+							task.state = 'skipped';
+							res();
+							return;
+						}
+
 						await delay(100);
 					}
 
 					log(`Starting ${service.name}`);
 					task.state = 'running';
 					task.start_timer();
-					await service.up(label => message => {
+					try {
+						await service.up(label => message => {
 task_list.log({label, message});});
+					} catch (error) {
+						// Service.up already names the service; stop the remaining
+						// queue here so a blocked dependency cannot wait forever.
+						task.completed = true;
+						task.state = 'failed';
+						await task.stop_timer(false);
+						aborted = true;
+						throw error;
+					}
+
 					await task.stop_timer(true);
 					task.completed = true;
 					task.state = 'successful';
@@ -179,6 +203,7 @@ task_list.log({label, message});});
 export async function do_down(store: Store): Promise<void> {
 	const threads = [];
 	const stopped: string[] = [];
+	let aborted = false;
 	const services = [...store.services];
 	const task_list = new TaskListVertical();
 	debug.log = task_list.log.bind(task_list);
@@ -193,13 +218,28 @@ export async function do_down(store: Store): Promise<void> {
 			task_list.tasks.push(task);
 
 			while (!check_stoppable(service.name, services, stopped)) {
+				if (aborted) {
+					task.completed = true;
+					task.state = 'skipped';
+					return;
+				}
+
 				await delay(100);
 			}
 
 			task.state = 'running';
 			task.start_timer();
-			await service.down(label => message => {
+			try {
+				await service.down(label => message => {
 task_list.log({label, message});});
+			} catch (error) {
+				task.completed = true;
+				task.state = 'failed';
+				await task.stop_timer(false);
+				aborted = true;
+				throw error;
+			}
+
 			task.completed = true;
 			task.state = 'successful';
 			task.stop_timer(true);
@@ -249,6 +289,11 @@ export async function do_pull(store: Store): Promise<void> {
 task_list.log({label: buildable_service.name, message});},
 			buildable_service.directory,
 		)
+			.then(async () => {
+				task.completed = true;
+				task.state = 'successful';
+				await task.stop_timer(true);
+			})
 			.catch(async error => {
 				task.completed = true;
 				task.state = 'failed';
@@ -263,11 +308,6 @@ task_list.log({label: buildable_service.name, message});},
 					message: failure.message,
 					label_color: chalk.red,
 				});
-			})
-			.then(async () => {
-				task.completed = true;
-				task.state = 'successful';
-				await task.stop_timer(true);
 			}));
 	}
 

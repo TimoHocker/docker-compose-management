@@ -11,11 +11,12 @@ export function with_service_context(
 	error: unknown,
 ): Error {
 	const message = error instanceof Error ? error.message : String(error);
-	const wrapped = new Error(`Error while ${action} ${service}\n${message}`);
-	wrapped.stack = error instanceof Error ? error.stack : wrapped.stack;
-	if (error instanceof Error) {
-		(wrapped as {cause?: unknown}).cause = error;
-	}
+	const headline = `Error while ${action} ${service}`;
+	const wrapped = new Error(`${headline}: ${message}`, {cause: error});
+	// The headline has to be part of the stack: node prints the stack, not the
+	// message, for an uncaught error, and overwriting it with the original one
+	// would hide the service name again.
+	wrapped.stack = `${headline}\n${error instanceof Error ? error.stack ?? message : message}`;
 
 	return wrapped;
 }
