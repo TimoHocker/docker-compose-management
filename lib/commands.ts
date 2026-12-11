@@ -14,6 +14,7 @@ import {type Store} from './store';
 import {exec_command} from './exec';
 import {type Service} from './classes/service';
 import {pull_image} from './docker-interface';
+import {with_service_context} from './classes/service';
 import {delay} from './util';
 
 const log = debug('sapphirecode:dcm:commands');
@@ -252,9 +253,14 @@ task_list.log({label: buildable_service.name, message});},
 				task.completed = true;
 				task.state = 'failed';
 				await task.stop_timer(false);
+				const failure = with_service_context(
+					'building',
+					buildable_service.name,
+					error,
+				);
 				task_list.log({
 					label: buildable_service.name,
-					message: error.message,
+					message: failure.message,
 					label_color: chalk.red,
 				});
 			})

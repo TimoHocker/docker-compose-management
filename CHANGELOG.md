@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- fix: attribute failures to the service they came from ("Error while starting <service>"),
+  including build failures, instead of only printing a stack trace
+- fix: parse the docker pull progress stream line by line; a chunk can carry several JSON
+  objects, which used to crash with "Unexpected non-whitespace character after JSON"
+- fix: surface `error` messages from the pull stream with the image name
+
 ## 1.3.0
 
 - feat: add support for handling secrets with `secrets.env` files
