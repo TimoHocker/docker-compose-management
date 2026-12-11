@@ -1,6 +1,26 @@
 import fs from 'node:fs';
 import {exec_command, type GetLogger} from '../exec';
 
+/**
+ * Prefix an error with the service it came from, so a failure while running many
+ * services in parallel says which one broke instead of only printing a stack trace.
+ */
+export function with_service_context(
+	action: 'starting' | 'stopping' | 'building' | 'pulling',
+	service: string,
+	error: unknown,
+): Error {
+	const message = error instanceof Error ? error.message : String(error);
+	const headline = `Error while ${action} ${service}`;
+	const wrapped = new Error(`${headline}: ${message}`, {cause: error});
+	// The headline has to be part of the stack: node prints the stack, not the
+	// message, for an uncaught error, and overwriting it with the original one
+	// would hide the service name again.
+	wrapped.stack = `${headline}\n${error instanceof Error ? error.stack ?? message : message}`;
+
+	return wrapped;
+}
+
 export class Service {
 	public name: string;
 	public dependsOn: string[] = [];
@@ -45,19 +65,27 @@ export class Service {
 	}
 
 	public async up(get_logger: GetLogger): Promise<void> {
-		await exec_command('docker', [
-			'compose',
-			...this.env_arguments,
-			'up',
-			'-d',
-		], get_logger(this.name), this.directory);
+		try {
+			await exec_command('docker', [
+				'compose',
+				...this.env_arguments,
+				'up',
+				'-d',
+			], get_logger(this.name), this.directory);
+		} catch (error) {
+			throw with_service_context('starting', this.name, error);
+		}
 	}
 
 	public async down(get_logger: GetLogger): Promise<void> {
-		await exec_command('docker', [
-			'compose',
-			...this.env_arguments,
-			'down',
-		], get_logger(this.name), this.directory);
+		try {
+			await exec_command('docker', [
+				'compose',
+				...this.env_arguments,
+				'down',
+			], get_logger(this.name), this.directory);
+		} catch (error) {
+			throw with_service_context('stopping', this.name, error);
+		}
 	}
 }

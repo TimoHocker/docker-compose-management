@@ -62,12 +62,48 @@ export async function pull_image(
 
 				resolve();
 			});
-			stream.on('data', (data: string) => {
-				if (isFailed) {
+			// The pull progress stream is newline-delimited JSON and a chunk can hold
+			// several objects (or a partial one), so parse line by line instead of
+			// JSON.parse()-ing the raw chunk.
+			let buffer = '';
+			const handle_line = (line: string) => {
+				const trimmed = line.trim();
+				if (!trimmed) {
 					return;
 				}
 
-				const content = JSON.parse(data);
+				let content: {
+					status?: string;
+					id?: string;
+					progressDetail?: {current: number; total: number};
+					error?: string;
+				};
+				try {
+					content = JSON.parse(trimmed) as typeof content;
+				} catch {
+					// Not a JSON line (docker also emits plain status lines).
+					return;
+				}
+
+				if (content.error) {
+					log_error(`${image}: ${content.error}`);
+					// The daemon reports a rejected pull inside the stream, not as
+					// a stream error; fail the tasks here instead of letting 'end'
+					// mark the image as pulled.
+					isFailed = true;
+					for (const existing of task_list.tasks) {
+						existing.completed = true;
+						existing.progress = 1;
+						existing.state = 'failed';
+					}
+
+					resolve();
+					return;
+				}
+
+				if (!content.status) {
+					return;
+				}
 
 				if (![
 					'Already exists',
@@ -82,7 +118,7 @@ export async function pull_image(
 					return;
 				}
 
-				const task = get_task(tasks, task_list, content.id);
+				const task = get_task(tasks, task_list, content.id ?? '');
 				switch (content.status) {
 					case 'Already exists':
 					case 'Pull complete': {
@@ -107,6 +143,10 @@ export async function pull_image(
 					}
 
 					case 'Extracting': {
+						if (!content.progressDetail) {
+							break;
+						}
+
 						task.progress = 0.5 + (0.5 * content.progressDetail.current
 							/ content.progressDetail.total);
 						task.color = chalk.cyan;
@@ -115,6 +155,10 @@ export async function pull_image(
 					}
 
 					case 'Downloading': {
+						if (!content.progressDetail) {
+							break;
+						}
+
 						task.progress = (0.5 * content.progressDetail.current
 							/ content.progressDetail.total);
 						task.color = chalk.white;
@@ -139,6 +183,29 @@ export async function pull_image(
 					default: {
 						break;
 					}
+				}
+			};
+
+			stream.on('data', (data: Buffer | string) => {
+				if (isFailed) {
+					return;
+				}
+
+				buffer += data.toString();
+				const lines = buffer.split('\n');
+				buffer = lines.pop() ?? '';
+				for (const line of lines) {
+					handle_line(line);
+				}
+			});
+			stream.on('end', () => {
+				if (isFailed) {
+					return;
+				}
+
+				if (buffer) {
+					handle_line(buffer);
+					buffer = '';
 				}
 			});
 		});
