@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- feat: `files` entries in `secrets.json` decrypt sops files to literal paths (whole file
+  or a single key), with configurable mode, so consumers that need a file instead of an
+  environment variable (OpenDKIM keys, certificates) need no init script
+
 ## 1.3.0
 
 - feat: add support for handling secrets with `secrets.env` files

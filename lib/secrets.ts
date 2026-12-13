@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import {spawn} from 'node:child_process';
-import {join} from 'node:path';
+import {dirname, join} from 'node:path';
 import {debug} from 'debug';
 
 const log = debug('sapphirecode:dcm:secrets');
@@ -19,6 +19,20 @@ interface Secrets_config {
 	target_file_name?: string;
 	input_type?: string;
 	output_type?: string;
+	files?: Secrets_file[];
+}
+
+interface Secrets_file {
+	/** sops encrypted file to decrypt. */
+	source: string;
+	/** Path the decrypted content is written to. */
+	target: string;
+	/** Read this key from the decrypted file instead of writing it as a whole. */
+	key?: string;
+	input_type?: string;
+	output_type?: string;
+	/** Octal permissions for the written file, defaults to 0600. */
+	mode?: string;
 }
 
 async function read_config(): Promise<Secrets_config | null> {
@@ -30,36 +44,46 @@ async function read_config(): Promise<Secrets_config | null> {
 	}
 }
 
-function run_command(
+function run_command_raw(
 	command: string,
 	args: string[],
 	env: Record<string, string>,
-): Promise<string> {
+): Promise<Buffer> {
 	log('run:', command, args.join(' '));
-	return new Promise<string>((resolve, reject) => {
+	return new Promise<Buffer>((resolve, reject) => {
 		const proc = spawn(command, args, {
 			stdio: ['ignore', 'pipe', 'pipe'],
 			env: {...process.env, ...env},
 		});
 
-		let stdout = '';
-		let stderr = '';
-		proc.stdout.on('data', chunk => {
-			stdout += chunk;
+		const stdout: Buffer[] = [];
+		const stderr: Buffer[] = [];
+		proc.stdout.on('data', (chunk: Buffer) => {
+			stdout.push(chunk);
 		});
-		proc.stderr.on('data', chunk => {
-			stderr += chunk;
+		proc.stderr.on('data', (chunk: Buffer) => {
+			stderr.push(chunk);
 		});
 		proc.on('error', reject);
 		proc.on('close', code => {
 			if (code !== 0) {
-				reject(new Error(`${command} exited with code ${code}: ${stderr.trim()}`));
+				const message = Buffer.concat(stderr).toString().trim();
+				reject(new Error(`${command} exited with code ${code}: ${message}`));
 				return;
 			}
 
-			resolve(stdout);
+			resolve(Buffer.concat(stdout));
 		});
 	});
+}
+
+async function run_command(
+	command: string,
+	args: string[],
+	env: Record<string, string>,
+): Promise<string> {
+	const output = await run_command_raw(command, args, env);
+	return output.toString();
 }
 
 /**
@@ -107,6 +131,11 @@ export function encode_env_file(plain: string): string {
  * compose with --env-file (see Service.env_arguments), so existing .env files
  * keep working and are not overwritten.
  *
+ * The optional `files` list writes decrypted secrets to arbitrary paths. That is
+ * for consumers which need a real file instead of an environment variable
+ * (OpenDKIM keys, certificates, ...), so no init script has to materialise them
+ * at container start.
+ *
  * Runs on every dcm invocation, so both a manual `dcm up` and the boot starter
  * pick up changed or newly added secrets.
  */
@@ -143,12 +172,30 @@ export async function decrypt_secrets(): Promise<void> {
 	}
 
 	const env_files = entries.filter(file => file.endsWith('.env')).sort();
-	if (env_files.length === 0) {
-		log('no secret files found');
-		return;
+
+	if (env_files.length > 0) {
+		log('decrypting', env_files.length, 'secret file(s) with key', key_file);
 	}
 
-	log('decrypting', env_files.length, 'secret file(s) with key', key_file);
+	await decrypt_env_files(env_files, {source, target, target_file, input_type, output_type}, sops, key_file);
+	await decrypt_literal_files(config.files ?? [], sops, key_file);
+}
+
+interface Env_file_options {
+	source: string;
+	target: string;
+	target_file: string;
+	input_type: string;
+	output_type: string;
+}
+
+async function decrypt_env_files(
+	env_files: string[],
+	options: Env_file_options,
+	sops: string,
+	key_file: string,
+): Promise<void> {
+	const {source, target, target_file, input_type, output_type} = options;
 
 	for (const file of env_files) {
 		const service = file.slice(0, -'.env'.length);
@@ -170,5 +217,77 @@ export async function decrypt_secrets(): Promise<void> {
 		await fs.writeFile(output_file, contents, {mode: 0o600});
 		await fs.chmod(output_file, 0o600);
 		console.log(`decrypted ${source_file} -> ${output_file}`);
+	}
+}
+
+function parse_mode(mode: string | undefined): number {
+	if (!mode) {
+		return 0o600;
+	}
+
+	const parsed = Number.parseInt(mode, 8);
+	if (Number.isNaN(parsed) || parsed < 0 || parsed > 0o777) {
+		throw new Error(`secrets.json: invalid file mode ${mode}`);
+	}
+
+	return parsed;
+}
+
+/**
+ * Decrypt the `files` entries of secrets.json.
+ *
+ * An entry with `key` reads that key from a dotenv (or other structured) file,
+ * an entry without it decrypts the source as a whole (binary input/output by
+ * default). Either way the result is written to `target` and replaces what was
+ * there before, so a rotated secret lands on the next dcm run.
+ */
+async function decrypt_literal_files(
+	files: Secrets_file[],
+	sops: string,
+	key_file: string,
+): Promise<void> {
+	for (const entry of files) {
+		if (!entry.source || !entry.target) {
+			throw new Error('secrets.json: files entries need source and target');
+		}
+
+		const mode = parse_mode(entry.mode);
+		let content: Buffer | string;
+
+		if (entry.key) {
+			const json = await run_command(sops, [
+				'-d',
+				'--input-type', entry.input_type ?? 'dotenv',
+				'--output-type', 'json',
+				entry.source,
+			], {SOPS_AGE_KEY_FILE: key_file});
+
+			let values: Record<string, unknown>;
+			try {
+				values = JSON.parse(json) as Record<string, unknown>;
+			} catch {
+				throw new Error(`secrets.json: ${entry.source} is not a valid sops file`);
+			}
+
+			const value = values[entry.key];
+			if (typeof value !== 'string') {
+				throw new Error(`secrets.json: ${entry.source} has no key ${entry.key}`);
+			}
+
+			content = value.endsWith('\n') ? value : value + '\n';
+		} else {
+			content = await run_command_raw(sops, [
+				'-d',
+				'--input-type', entry.input_type ?? 'binary',
+				'--output-type', entry.output_type ?? 'binary',
+				entry.source,
+			], {SOPS_AGE_KEY_FILE: key_file});
+		}
+
+		await fs.mkdir(dirname(entry.target), {recursive: true});
+		await fs.writeFile(entry.target, content, {mode});
+		await fs.chmod(entry.target, mode);
+		const label = entry.key ? `${entry.source}:${entry.key}` : entry.source;
+		console.log(`decrypted ${label} -> ${entry.target}`);
 	}
 }

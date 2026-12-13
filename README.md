@@ -57,6 +57,42 @@ Options:
 - `target_directory`: services root (default `./services`)
 - `target_file_name`: name of the decrypted file per service (default `secrets.env`)
 - `sops_binary`, `input_type`, `output_type`: override the sops invocation if needed
+- `files`: list of literal files to decrypt (see below)
+
+### Literal files
+
+Some consumers need a real file instead of an environment variable: an OpenDKIM
+signing key, a certificate, a private key. Add them to `files`:
+
+```json
+{
+  "enabled": true,
+  "age_key_file": "/var/lib/sops-nix/key",
+  "files": [
+    {
+      "source": "./secrets/mail-dkim.yaml",
+      "key": "dkim_private_key",
+      "target": "./services/mail/opendkim/keys/scode.ovh/mail.private",
+      "mode": "0644"
+    },
+    {
+      "source": "./secrets/cert.pem",
+      "target": "./services/mail/cert.pem"
+    }
+  ]
+}
+```
+
+- `source`: sops encrypted file
+- `target`: path to write; the parent directory is created
+- `key`: optional. With `key`, that single value is read from the decrypted
+  file and written with a trailing newline; without it the source is decrypted
+  as a whole (binary input and output by default, which keeps per-file
+  `input_type`/`output_type` overrides possible)
+- `mode`: octal permissions for the written file (default `0600`)
+
+The target is rewritten on every run, so a rotated secret lands with the next
+`dcm up`. Any error (missing source, missing key, sops failure) aborts the run.
 
 Each `secrets/<service>.env` is decrypted to `services/<service>/secrets.env`
 (mode 0600). A decryption failure aborts the run instead of starting containers
