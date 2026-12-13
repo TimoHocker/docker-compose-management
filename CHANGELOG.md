@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.3.2
 
 - feat: `files` entries in `secrets.json` decrypt sops files to literal paths (whole file
   or a single key), with configurable mode, so consumers that need a file instead of an
